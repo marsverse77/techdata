@@ -20,8 +20,10 @@ function importEvents(array $rows, array &$state, bool &$changed): array {
     $guests = $state['guests'];
     $emails = [];
     $unaddressed = [];
+    $named = [];
     foreach ($guests as $id=>$g) {
         if (!isset(memberships($g)['Inspire'])) continue;
+        $named[identityKey('Inspire',memberships($g)['Inspire'])] ??= $id;
         if ($g['email'] !== '') $emails[strtolower($g['email'])] = $id;
         else foreach (memberships($g) as $event=>$details)
             $unaddressed[identityKey($event,$details)] = $id;
@@ -35,7 +37,8 @@ function importEvents(array $rows, array &$state, bool &$changed): array {
         $profile = array_diff_key($g, ['email'=>true]);
         $email = strtolower($g['email']);
         $key = identityKey($event,$profile);
-        $id = ($email !== '' ? ($emails[$email] ?? null) : null) ?? ($unaddressed[$key] ?? null);
+        // A row without email falls back to name and company, including guests who already have an email.
+        $id = $email !== '' ? ($emails[$email] ?? $unaddressed[$key] ?? null) : ($unaddressed[$key] ?? $named[$key] ?? null);
         if ($id === null) {
             do { $id = 'TD-'.strtoupper(bin2hex(random_bytes(12))); } while (isset($guests[$id]));
             $guests[$id] = $g + ['id'=>$id,'present_at'=>null,'events'=>[]];
@@ -53,7 +56,8 @@ function importEvents(array $rows, array &$state, bool &$changed): array {
             $record['email']=$g['email'];
             $emails[$email]=$id;
             unset($unaddressed[$key]);
-        } else $unaddressed[$key]=$id;
+        } elseif ($record['email'] === '') $unaddressed[$key]=$id;
+        $named[$key] ??= $id;
         $record['events']=$events;
         $primary=$events['Inspire'];
         foreach (['name','company','title','country'] as $field) $record[$field]=$primary[$field];
@@ -101,5 +105,18 @@ function snapshotDesk(string $dir, array $state, string $reason): string {
     if (!is_dir($target) && !mkdir($target,0700,true) && !is_dir($target)) throw new RuntimeException('Backup folder unavailable');
     $name=gmdate('Ymd-His').'-'.$reason.'-'.bin2hex(random_bytes(4)).'.json';
     writePrivate($target.'/'.$name,json_encode($state,JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+    pruneBackups($target);
     return $name;
+}
+
+// Keep the newest BACKUP_KEEP snapshots, plus any snapshot younger than BACKUP_DAYS days.
+const BACKUP_KEEP = 20;
+const BACKUP_DAYS = 30;
+function pruneBackups(string $target): void {
+    $files = glob($target.'/[0-9]*-*.json') ?: [];
+    rsort($files, SORT_STRING);
+    $cutoff = time() - BACKUP_DAYS * 86400;
+    foreach (array_slice($files, BACKUP_KEEP) as $old) {
+        if (filemtime($old) < $cutoff) @unlink($old);
+    }
 }

@@ -90,6 +90,8 @@ with tempfile.TemporaryDirectory() as tmp:
         request(staff,base,'manifest',{'rows':[inspire, missing]})
         again = request(staff,base,'manifest',{'rows':[inspire, missing]})
         assert again['added'] == 0 and again['skipped'] == 2
+        blank = request(staff,base,'manifest',{'rows':[dict(inspire, email='')]})
+        assert blank['added'] == 0 and blank['id'] == guest_id, blank
 
         # Restore representative historical memberships directly in the disposable store.
         storefile = storage/'desk.json'
@@ -150,6 +152,8 @@ with tempfile.TemporaryDirectory() as tmp:
         request(staff,base,'change-password',dict(change,password='wrong'),403)
         request(staff,base,'change-password',dict(change,newPassword='tiny'),422)
         request(staff,base,'change-password',change)
+        request(other,bases[1],'guests',status=401)
+        assert request(other,bases[1],'session')['active'] is False
         fresh = client()
         request(fresh,base,'login',{'password':password},403)
         request(fresh,base,'login',{'password':replacement})
@@ -170,6 +174,14 @@ with tempfile.TemporaryDirectory() as tmp:
             request(fresh,base,'scan',{'id':target},409 if target==guest_id else 404)
             request(fresh,base,'remove-guest',dict(remove,id=target),404)
         assert json.loads(storefile.read_text())['guests'][guest_id]['events'] == {'RLS':historical}
+        stale = storage/'backups'
+        for n in range(25):
+            old = stale/f'20000101-0000{n:02d}-manual-0000.json'
+            old.write_text('{}')
+            os.utime(old,(0,0))
+        request(fresh,base,'backup',{})
+        kept = sorted(f.name for f in stale.iterdir())
+        assert len(kept) == 20 and not any(name.startswith('2000') for name in kept[-5:]), kept
         request(staff,base,'logout',{})
         request(staff,base,'guests',status=401)
         print('Activation, auth, imports, pass privacy and concurrent check-in passed.')

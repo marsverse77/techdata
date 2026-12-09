@@ -20,6 +20,7 @@ function writePrivate(string $path, string $content): void {
     } finally { if (is_file($tmp)) unlink($tmp); }
 }
 require_once __DIR__.'/events.php';
+function credentialTag(string $hash): string { return hash('sha256', 'techdata-session'.$hash); }
 function publicPass(array $g): array {
     return array_intersect_key($g, array_flip(['name','company','id']));
 }
@@ -44,8 +45,10 @@ function validGuest(mixed $row, int $number, bool $manifest=false): array {
 
 function dispatch(string $action, array $input, array &$state, string $dir, bool &$changed): array {
     $now = time();
-    $active = isset($_SESSION['until']) && $_SESSION['until'] > $now;
     $ready = isset($state['password']);
+    // Sessions are bound to the password in effect at sign-in, so a password change signs out other devices.
+    $active = $ready && isset($_SESSION['until'], $_SESSION['credential']) && $_SESSION['until'] > $now
+        && hash_equals($_SESSION['credential'], credentialTag($state['password']));
     if ($action === 'session') return ['active'=>$active, 'ready'=>$ready];
     $rotating = $action === 'change-password';
     if ($rotating && !$active) reject(401, 'Sign in to change the staff password.');
@@ -84,6 +87,7 @@ function dispatch(string $action, array $input, array &$state, string $dir, bool
         $changed = true;
         session_regenerate_id(true);
         $_SESSION['until'] = $now + 12 * 3600;
+        $_SESSION['credential'] = credentialTag($state['password']);
         return ['active'=>true];
     }
     if ($action === 'pass') {
